@@ -54,6 +54,12 @@ class TestProgramToTree:
             'let q = "a" |',
             "let r = return u where u reachable from v in g",
             "let g is graph trailing",
+            "<EOF> let g is graph",
+            "let g is graph <EOF> let x = 1",
+            "let g is graph <EOF> <EOF>",
+            "let x = <EOF>",
+            "let x = [1 <EOF>, 2]",
+            "let g is graph <EOF> @",
         ],
     )
     def test_syntax_error(self, program):
@@ -92,11 +98,13 @@ class TestTreeToProgram:
         assert tree_to_program(tree) == "let x = 1"
 
     @pytest.mark.parametrize("program", VALID_PROGRAMS)
-    def test_round_trip(self, program):
+    @pytest.mark.parametrize("end_marker", ["", " <EOF>\n"])
+    def test_round_trip(self, program, end_marker):
+        program += end_marker
         tree, valid = program_to_tree(program)
         assert valid
         restored = tree_to_program(tree)
-        assert "<EOF>" not in restored
+        assert restored.endswith("<EOF>") == bool(end_marker)
         restored_tree, restored_valid = program_to_tree(restored)
         assert restored_valid
         assert restored_tree.toStringTree(recog=None) == tree.toStringTree(recog=None)
