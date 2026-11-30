@@ -1,6 +1,6 @@
 grammar GraphQuery;
 
-prog : stmt* EOF;
+prog : stmt* EOF_MARKER? EOF;
 
 stmt : bind | add | remove | declare;
 
@@ -39,5 +39,7 @@ VAR : [a-z] ([a-z] | [0-9] | '_')*;
 NUM : '0' | ([1-9] [0-9]*);
 
 CHAR : '"' [a-z] '"';
+
+EOF_MARKER : '<EOF>';
 
 WS : [ \t\r\n]+ -> skip;
