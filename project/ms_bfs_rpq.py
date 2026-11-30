@@ -1,5 +1,6 @@
+import numpy as np
 from networkx import MultiDiGraph
-from scipy.sparse import csr_matrix, identity, kron, lil_matrix
+from scipy.sparse import csr_matrix, identity, kron
 
 from project.automata import graph_to_nfa, regex_to_dfa
 from project.rpq import AdjacencyMatrixFA
@@ -10,7 +11,11 @@ def ms_bfs_based_rpq(
 ) -> set[tuple[int, int]]:
     graph_fa = AdjacencyMatrixFA(graph_to_nfa(graph, start_nodes, final_nodes))
     regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex))
-    if not regex_fa.start_states or not graph_fa.start_states:
+    if (
+        not regex_fa.start_states
+        or not regex_fa.final_states
+        or not graph_fa.start_states
+    ):
         return set()
 
     starts = sorted(graph_fa.start_states)
@@ -18,10 +23,13 @@ def ms_bfs_based_rpq(
     n_regex = regex_fa.num_states
     n_graph = graph_fa.num_states
 
-    front = lil_matrix((len(starts) * n_regex, n_graph), dtype=bool)
-    for i, start in enumerate(starts):
-        front[i * n_regex + regex_start, start] = True
-    front = front.tocsr()
+    front = csr_matrix(
+        (
+            np.ones(len(starts), dtype=bool),
+            (np.arange(len(starts)) * n_regex + regex_start, starts),
+        ),
+        shape=(len(starts) * n_regex, n_graph),
+    )
     visited = front
 
     steps: list[tuple[csr_matrix, csr_matrix]] = [
@@ -43,16 +51,17 @@ def ms_bfs_based_rpq(
         front = new_front > visited
         visited = visited + front
 
-    result = set()
-    for i, start in enumerate(starts):
-        for regex_final in regex_fa.final_states:
-            _, reached = visited[i * n_regex + regex_final].nonzero()
-            for v in reached:
-                if v in graph_fa.final_states:
-                    result.add(
-                        (
-                            graph_fa.index_to_state[start].value,
-                            graph_fa.index_to_state[v].value,
-                        )
-                    )
-    return result
+    final_rows = [
+        i * n_regex + regex_final
+        for i in range(len(starts))
+        for regex_final in sorted(regex_fa.final_states)
+    ]
+    final_columns = sorted(graph_fa.final_states)
+    reached = visited[final_rows][:, final_columns].tocoo()
+    n_finals = len(regex_fa.final_states)
+    start_nodes_by_row = [graph_fa.index_to_state[i].value for i in starts]
+    final_nodes_by_column = [graph_fa.index_to_state[i].value for i in final_columns]
+    return {
+        (start_nodes_by_row[row // n_finals], final_nodes_by_column[column])
+        for row, column in zip(reached.row, reached.col)
+    }

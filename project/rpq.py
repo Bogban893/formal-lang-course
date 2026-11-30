@@ -1,6 +1,7 @@
 from itertools import product
 from typing import Iterable
 
+import numpy as np
 from networkx import MultiDiGraph
 from pyformlang.finite_automaton import NondeterministicFiniteAutomaton, State, Symbol
 from scipy.sparse import csr_matrix, identity, kron, lil_matrix
@@ -26,21 +27,19 @@ class AdjacencyMatrixFA:
         self.start_states = {self.state_to_index[st] for st in automaton.start_states}
         self.final_states = {self.state_to_index[st] for st in automaton.final_states}
 
-        builders: dict[Symbol, lil_matrix] = {}
-        for from_state, transitions in automaton.to_dict().items():
-            for symbol, to_states in transitions.items():
-                if not isinstance(to_states, set):
-                    to_states = {to_states}
-                if symbol not in builders:
-                    builders[symbol] = lil_matrix(
-                        (self.num_states, self.num_states), dtype=bool
-                    )
-                for to_state in to_states:
-                    builders[symbol][
-                        self.state_to_index[from_state], self.state_to_index[to_state]
-                    ] = True
+        coordinates: dict[Symbol, tuple[list[int], list[int]]] = {}
+        for source, symbol, target in automaton:
+            rows, columns = coordinates.setdefault(symbol, ([], []))
+            rows.append(self.state_to_index[source])
+            columns.append(self.state_to_index[target])
 
-        self.matrices = {symbol: m.tocsr() for symbol, m in builders.items()}
+        self.matrices = {
+            symbol: csr_matrix(
+                (np.ones(len(rows), dtype=bool), (rows, columns)),
+                shape=(self.num_states, self.num_states),
+            )
+            for symbol, (rows, columns) in coordinates.items()
+        }
 
     def accepts(self, word: Iterable[Symbol]) -> bool:
         current = lil_matrix((1, self.num_states), dtype=bool)
@@ -72,11 +71,10 @@ class AdjacencyMatrixFA:
                 return closure
 
     def is_empty(self) -> bool:
+        if not self.start_states or not self.final_states:
+            return True
         closure = self.transitive_closure()
-        return not any(
-            closure[start, final]
-            for start, final in product(self.start_states, self.final_states)
-        )
+        return closure[sorted(self.start_states)][:, sorted(self.final_states)].nnz == 0
 
 
 def intersect_automata(
@@ -116,10 +114,12 @@ def tensor_based_rpq(
     closure = intersection.transitive_closure()
 
     n2 = regex_fa.num_states
-    result = set()
-    for start, final in product(intersection.start_states, intersection.final_states):
-        if closure[start, final]:
-            u = graph_fa.index_to_state[start // n2].value
-            v = graph_fa.index_to_state[final // n2].value
-            result.add((u, v))
-    return result
+    starts = sorted(intersection.start_states)
+    finals = sorted(intersection.final_states)
+    reachable = closure[starts][:, finals].tocoo()
+    start_nodes_by_row = [graph_fa.index_to_state[i // n2].value for i in starts]
+    final_nodes_by_column = [graph_fa.index_to_state[i // n2].value for i in finals]
+    return {
+        (start_nodes_by_row[row], final_nodes_by_column[column])
+        for row, column in zip(reachable.row, reachable.col)
+    }
