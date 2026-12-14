@@ -17,7 +17,9 @@ def load_data(name, folder=MEASUREMENT_DIR):
     df = pd.read_csv(path)
     required = GROUP_COLUMNS + ["repeat", "seconds"]
     if not set(required).issubset(df.columns) or df.empty:
-        raise ValueError("CSV должен содержать замеры и столбцы: " + ", ".join(required))
+        raise ValueError(
+            "CSV должен содержать замеры и столбцы: " + ", ".join(required)
+        )
     if df[required].isna().any().any():
         raise ValueError("В обязательных столбцах CSV есть пропущенные значения")
     for column in ("sources", "repeat", "seconds"):
@@ -78,30 +80,46 @@ def plot_data(data, folder=PLOTS_DIR):
             part = part.sort_values("sources")
             color = f"C{index % 10}"
             ax.plot(
-                part["sources"], part["mean"],
+                part["sources"],
+                part["mean"],
                 marker=("o", "s", "^", "D")[index % 4],
                 linestyle=("-", "--", "-.", ":")[index % 4],
-                color=color, label=algorithm,
+                color=color,
+                label=algorithm,
             )
             # При единственном замере s не определено: не подменяем его нулём.
             estimated = part.loc[part["count"] >= 2]
             ax.errorbar(
-                estimated["sources"], estimated["mean"], yerr=estimated["std"],
-                fmt="none", color=color, capsize=4,
+                estimated["sources"],
+                estimated["mean"],
+                yerr=estimated["std"],
+                fmt="none",
+                color=color,
+                capsize=4,
             )
             for _, row in part.loc[part["count"] == 1].iterrows():
-                ax.annotate("n=1", (row["sources"], row["mean"]),
-                            xytext=(0, 9), textcoords="offset points", ha="center")
+                ax.annotate(
+                    "n=1",
+                    (row["sources"], row["mean"]),
+                    xytext=(0, 9),
+                    textcoords="offset points",
+                    ha="center",
+                )
             low, high = part["count"].min(), part["count"].max()
-            repeat_labels.append(f"{algorithm}: n={low}" if low == high
-                                 else f"{algorithm}: n={low}–{high}")
+            repeat_labels.append(
+                f"{algorithm}: n={low}"
+                if low == high
+                else f"{algorithm}: n={low}–{high}"
+            )
 
         sources = sorted(group["sources"].unique())
         ax.set_xscale("log", base=2)
         ax.set_xticks(sources, labels=[str(s) for s in sources])
 
         ax.set_title(f"Граф {graph}, запрос «{regex}», seed={seed}", fontsize=14)
-        ax.set_xlabel("Количество стартовых вершин (логарифмическая шкала)", fontsize=12)
+        ax.set_xlabel(
+            "Количество стартовых вершин (логарифмическая шкала)", fontsize=12
+        )
         ax.set_ylabel("Среднее время, с", fontsize=12)
         ax.tick_params(labelsize=11)
         ax.grid(axis="y", alpha=0.25)
@@ -109,7 +127,8 @@ def plot_data(data, folder=PLOTS_DIR):
         ax.legend(frameon=False, fontsize=11)
 
         notes = [
-            "Среднее ± выборочное стандартное отклонение s; " + "; ".join(repeat_labels),
+            "Среднее ± выборочное стандартное отклонение s; "
+            + "; ".join(repeat_labels),
         ]
         if (group["count"] == 1).any():
             notes.append("Точки с n=1: разброс не оценён")
@@ -133,13 +152,21 @@ def plot_histograms(data, folder, prefix):
     for sources, group in data.groupby("sources"):
         algorithms = list(group.groupby("algorithm"))
         fig, axes = plt.subplots(
-            1, len(algorithms), figsize=(5 * len(algorithms), 4.5), squeeze=False,
+            1,
+            len(algorithms),
+            figsize=(5 * len(algorithms), 4.5),
+            squeeze=False,
         )
         for index, (algorithm, part) in enumerate(algorithms):
             ax = axes[0, index]
             times = part["seconds"]
-            ax.hist(times, bins="auto", color=f"C{index % 10}", alpha=0.75,
-                    edgecolor="white")
+            ax.hist(
+                times,
+                bins="auto",
+                color=f"C{index % 10}",
+                alpha=0.75,
+                edgecolor="white",
+            )
             ax.axvline(times.mean(), color="black", linestyle="--", label="Среднее")
             ax.set_title(f"{algorithm}, n={len(times)}", fontsize=13)
             ax.set_xlabel("Время, с", fontsize=12)
@@ -149,8 +176,10 @@ def plot_histograms(data, folder, prefix):
             ax.spines[["top", "right"]].set_visible(False)
             ax.legend(frameon=False)
         row = group.iloc[0]
-        fig.suptitle(f"{row['graph']}: {row['regex']}; стартов: {sources}; "
-                     f"seed={row['seed']}", fontsize=14)
+        fig.suptitle(
+            f"{row['graph']}: {row['regex']}; стартов: {sources}; seed={row['seed']}",
+            fontsize=14,
+        )
         fig.tight_layout()
         save_figure(fig, folder / f"{prefix}_sources_{sources}_hist")
 

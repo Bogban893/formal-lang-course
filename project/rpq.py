@@ -4,14 +4,21 @@ from typing import Iterable
 import numpy as np
 from networkx import MultiDiGraph
 from pyformlang.finite_automaton import NondeterministicFiniteAutomaton, State, Symbol
-from scipy.sparse import csr_matrix, identity, kron, lil_matrix
+from scipy.sparse import csc_matrix, csr_matrix, identity, kron, lil_matrix, spmatrix
 
 from project.automata import graph_to_nfa, regex_to_dfa
 
 
 class AdjacencyMatrixFA:
-    def __init__(self, automaton: NondeterministicFiniteAutomaton | None = None):
-        self.matrices: dict[Symbol, csr_matrix] = {}
+    def __init__(
+        self,
+        automaton: NondeterministicFiniteAutomaton | None = None,
+        matrix_format: str = "csr",
+    ):
+        if matrix_format not in ("csr", "csc"):
+            raise ValueError("matrix_format должен быть 'csr' или 'csc'")
+        self.matrix_format = matrix_format
+        self.matrices: dict[Symbol, spmatrix] = {}
         self.index_to_state: dict[int, State] = {}
         self.state_to_index: dict[State, int] = {}
         self.start_states: set[int] = set()
@@ -33,8 +40,9 @@ class AdjacencyMatrixFA:
             rows.append(self.state_to_index[source])
             columns.append(self.state_to_index[target])
 
+        matrix_type = csr_matrix if matrix_format == "csr" else csc_matrix
         self.matrices = {
-            symbol: csr_matrix(
+            symbol: matrix_type(
                 (np.ones(len(rows), dtype=bool), (rows, columns)),
                 shape=(self.num_states, self.num_states),
             )
@@ -45,7 +53,7 @@ class AdjacencyMatrixFA:
         current = lil_matrix((1, self.num_states), dtype=bool)
         for i in self.start_states:
             current[0, i] = True
-        current = current.tocsr()
+        current = current.asformat(self.matrix_format)
 
         for symbol in word:
             if not isinstance(symbol, Symbol):
@@ -59,14 +67,17 @@ class AdjacencyMatrixFA:
         _, reached = current.nonzero()
         return any(i in self.final_states for i in reached)
 
-    def transitive_closure(self) -> csr_matrix:
-        closure = identity(self.num_states, dtype=bool, format="csr")
+    def transitive_closure(self, matrix_format: str | None = None) -> spmatrix:
+        matrix_format = self.matrix_format if matrix_format is None else matrix_format
+        if matrix_format not in ("csr", "csc"):
+            raise ValueError("matrix_format должен быть 'csr' или 'csc'")
+        closure = identity(self.num_states, dtype=bool, format=matrix_format)
         for m in self.matrices.values():
-            closure = closure + m
+            closure = closure + m.asformat(matrix_format)
 
         while True:
             prev_nnz = closure.nnz
-            closure = closure + closure @ closure
+            closure = (closure + closure @ closure).asformat(matrix_format)
             if closure.nnz == prev_nnz:
                 return closure
 
@@ -78,15 +89,20 @@ class AdjacencyMatrixFA:
 
 
 def intersect_automata(
-    automaton1: AdjacencyMatrixFA, automaton2: AdjacencyMatrixFA
+    automaton1: AdjacencyMatrixFA,
+    automaton2: AdjacencyMatrixFA,
+    matrix_format: str | None = None,
 ) -> AdjacencyMatrixFA:
     n2 = automaton2.num_states
-    result = AdjacencyMatrixFA()
+    matrix_format = automaton1.matrix_format if matrix_format is None else matrix_format
+    result = AdjacencyMatrixFA(matrix_format=matrix_format)
     result.num_states = automaton1.num_states * n2
 
     for symbol in automaton1.matrices.keys() & automaton2.matrices.keys():
         result.matrices[symbol] = kron(
-            automaton1.matrices[symbol], automaton2.matrices[symbol], format="csr"
+            automaton1.matrices[symbol],
+            automaton2.matrices[symbol],
+            format=matrix_format,
         ).astype(bool)
 
     for i, j in product(
@@ -106,11 +122,17 @@ def intersect_automata(
 
 
 def tensor_based_rpq(
-    regex: str, graph: MultiDiGraph, start_nodes: set[int], final_nodes: set[int]
+    regex: str,
+    graph: MultiDiGraph,
+    start_nodes: set[int],
+    final_nodes: set[int],
+    matrix_format: str = "csr",
 ) -> set[tuple[int, int]]:
-    graph_fa = AdjacencyMatrixFA(graph_to_nfa(graph, start_nodes, final_nodes))
-    regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex))
-    intersection = intersect_automata(graph_fa, regex_fa)
+    graph_fa = AdjacencyMatrixFA(
+        graph_to_nfa(graph, start_nodes, final_nodes), matrix_format=matrix_format
+    )
+    regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex), matrix_format=matrix_format)
+    intersection = intersect_automata(graph_fa, regex_fa, matrix_format)
     closure = intersection.transitive_closure()
 
     n2 = regex_fa.num_states

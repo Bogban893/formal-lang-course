@@ -1,16 +1,26 @@
 import numpy as np
 from networkx import MultiDiGraph
-from scipy.sparse import csr_matrix, identity, kron
+from scipy.sparse import csc_matrix, csr_matrix, identity, kron, spmatrix
 
 from project.automata import graph_to_nfa, regex_to_dfa
 from project.rpq import AdjacencyMatrixFA
 
 
 def ms_bfs_based_rpq(
-    regex: str, graph: MultiDiGraph, start_nodes: set[int], final_nodes: set[int]
+    regex: str,
+    graph: MultiDiGraph,
+    start_nodes: set[int],
+    final_nodes: set[int],
+    matrix_format: str = "csr",
+    front_format: str = "csr",
 ) -> set[tuple[int, int]]:
-    graph_fa = AdjacencyMatrixFA(graph_to_nfa(graph, start_nodes, final_nodes))
-    regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex))
+    if matrix_format not in ("csr", "csc") or front_format not in ("csr", "csc"):
+        raise ValueError("Формат должен быть 'csr' или 'csc'")
+
+    graph_fa = AdjacencyMatrixFA(
+        graph_to_nfa(graph, start_nodes, final_nodes), matrix_format=matrix_format
+    )
+    regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex), matrix_format=matrix_format)
     if (
         not regex_fa.start_states
         or not regex_fa.final_states
@@ -23,7 +33,8 @@ def ms_bfs_based_rpq(
     n_regex = regex_fa.num_states
     n_graph = graph_fa.num_states
 
-    front = csr_matrix(
+    front_type = csr_matrix if front_format == "csr" else csc_matrix
+    front = front_type(
         (
             np.ones(len(starts), dtype=bool),
             (np.arange(len(starts)) * n_regex + regex_start, starts),
@@ -32,12 +43,12 @@ def ms_bfs_based_rpq(
     )
     visited = front
 
-    steps: list[tuple[csr_matrix, csr_matrix]] = [
+    steps: list[tuple[spmatrix, spmatrix]] = [
         (
             kron(
-                identity(len(starts), dtype=bool),
+                identity(len(starts), dtype=bool, format=matrix_format),
                 regex_fa.matrices[symbol].T,
-                format="csr",
+                format=matrix_format,
             ).astype(bool),
             graph_fa.matrices[symbol],
         )
@@ -45,11 +56,11 @@ def ms_bfs_based_rpq(
     ]
 
     while front.nnz > 0:
-        new_front = csr_matrix(front.shape, dtype=bool)
+        new_front = front_type(front.shape, dtype=bool)
         for regex_step, graph_step in steps:
             new_front = new_front + regex_step @ (front @ graph_step)
-        front = new_front > visited
-        visited = visited + front
+        front = (new_front > visited).asformat(front_format)
+        visited = (visited + front).asformat(front_format)
 
     final_rows = [
         i * n_regex + regex_final

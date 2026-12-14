@@ -25,7 +25,9 @@ def load_graph(name, folder=GRAPHS_DIR) -> MultiDiGraph:
     return cfpq_data.graph_from_csv(path)
 
 
-def write_measurement(name, graph, regex, sources, seed, algorithm, repeat, seconds, pairs):
+def write_measurement(
+    name, graph, regex, sources, seed, algorithm, repeat, seconds, pairs
+):
     MEASUREMENT_DIR.mkdir(parents=True, exist_ok=True)
     path = MEASUREMENT_DIR / f"{name}.csv"
     is_new = not path.exists()
@@ -34,23 +36,35 @@ def write_measurement(name, graph, regex, sources, seed, algorithm, repeat, seco
         writer = csv.writer(file)
 
         if is_new:
-            writer.writerow([
-                "graph", "nodes", "edges", "regex", "sources",
-                "seed", "algorithm", "repeat", "seconds", "pairs",
-            ])
+            writer.writerow(
+                [
+                    "graph",
+                    "nodes",
+                    "edges",
+                    "regex",
+                    "sources",
+                    "seed",
+                    "algorithm",
+                    "repeat",
+                    "seconds",
+                    "pairs",
+                ]
+            )
 
-        writer.writerow([
-            name,
-            graph.number_of_nodes(),
-            graph.number_of_edges(),
-            regex,
-            len(sources),
-            seed,
-            algorithm,
-            repeat,
-            f"{seconds:.6f}",
-            len(pairs),
-        ])
+        writer.writerow(
+            [
+                name,
+                graph.number_of_nodes(),
+                graph.number_of_edges(),
+                regex,
+                len(sources),
+                seed,
+                algorithm,
+                repeat,
+                f"{seconds:.6f}",
+                len(pairs),
+            ]
+        )
 
 
 def measure(times, func, regex, graph, starts, finals=None, run=10):
@@ -76,7 +90,7 @@ def all_pairs_with_filter(regex, graph, starts, finals):
 def print_times(name, times):
     print(name)
     for i, t in enumerate(times, start=1):
-        print(f"Прогон №{i}: {t:.3f} с", end='\t')
+        print(f"Прогон №{i}: {t:.3f} с", end="\t")
     print(f"\nСреднее время: {sum(times) / len(times):.3f} с")
 
 
@@ -104,8 +118,15 @@ def main():
 
             for repeat, seconds in enumerate(times, start=1):
                 write_measurement(
-                    name, graph, regex, starts, seed,
-                    algorithm, repeat, seconds, results[algorithm],
+                    name,
+                    graph,
+                    regex,
+                    starts,
+                    seed,
+                    algorithm,
+                    repeat,
+                    seconds,
+                    results[algorithm],
                 )
 
             print_times(algorithm, times)
