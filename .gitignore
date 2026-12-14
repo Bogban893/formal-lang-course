@@ -149,6 +149,7 @@ _minted-presentation/
 # MacOS
 .DS_Store
 
-# Downloaded graphs and measurement
+# Downloaded graphs, measurement
 project/experiments/regular_requests/data
 project/experiments/regular_requests/measurement
+project/experiments/regular_requests/plots
