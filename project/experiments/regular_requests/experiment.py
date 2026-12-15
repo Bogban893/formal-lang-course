@@ -89,7 +89,9 @@ def measure(times, func, regex, graph, starts, finals=None, run=10, **kwargs):
         args.append(finals)
 
     func(*args, **kwargs)
+    result = None
     for _ in range(run):
+        result = None
         started = perf_counter()
         result = func(*args, **kwargs)
         times.append(perf_counter() - started)
@@ -179,6 +181,7 @@ def run_experiment(
                             **params,
                         )
                     print_times(algorithm, times)
+                    del result
                 print(f"Найдено пар: {len(reference)}\n")
     return path
 

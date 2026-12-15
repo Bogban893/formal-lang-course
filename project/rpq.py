@@ -1,4 +1,4 @@
-from itertools import product
+from itertools import chain, product
 from typing import Iterable
 
 import numpy as np
@@ -6,7 +6,62 @@ from networkx import MultiDiGraph
 from pyformlang.finite_automaton import NondeterministicFiniteAutomaton, State, Symbol
 from scipy.sparse import csc_matrix, csr_matrix, identity, kron, lil_matrix, spmatrix
 
-from project.automata import graph_to_nfa, regex_to_dfa
+from project.automata import regex_to_dfa
+
+
+def _prepare_graph(graph, start_nodes, final_nodes, symbols, matrix_format):
+    nodes = list(graph)
+    indices = {node: i for i, node in enumerate(nodes)}
+    for node in chain(start_nodes or (), final_nodes or ()):
+        if node not in indices:
+            indices[node] = len(nodes)
+            nodes.append(node)
+
+    starts = np.fromiter(
+        (indices[node] for node in (start_nodes or graph)), dtype=np.intp
+    )
+    if not final_nodes:
+        finals = np.zeros(len(nodes), dtype=bool)
+        finals[: len(graph)] = True
+    elif len(nodes) == len(graph) and len(final_nodes) == len(nodes):
+        finals = np.ones(len(nodes), dtype=bool)
+    else:
+        finals = np.zeros(len(nodes), dtype=bool)
+        final_indices = np.fromiter(
+            (indices[node] for node in final_nodes), dtype=np.intp
+        )
+        finals[final_indices] = True
+
+    labels = {symbol.value: symbol for symbol in symbols}
+    coordinates = {label: ([], []) for label in labels}
+    for source, target, label in graph.edges(data="label"):
+        positions = coordinates.get(label)
+        if positions is not None:
+            rows, columns = positions
+            rows.append(indices[source])
+            columns.append(indices[target])
+    matrix_type = csr_matrix if matrix_format == "csr" else csc_matrix
+    matrices = {
+        labels[label]: matrix_type(
+            (np.ones(len(rows), dtype=bool), (rows, columns)),
+            shape=(len(nodes), len(nodes)),
+        )
+        for label, (rows, columns) in coordinates.items()
+        if rows
+    }
+    return nodes, matrices, starts, finals
+
+
+def _extract_pairs(nodes, starts, rows, targets, rows_per_source):
+    if len(rows) < len(nodes):
+        return {
+            (nodes[starts[row // rows_per_source]], nodes[target])
+            for row, target in zip(rows, targets)
+        }
+    values = np.fromiter(nodes, dtype=object, count=len(nodes))
+    sources = values[starts[rows // rows_per_source]]
+    destinations = values[targets]
+    return set(zip(sources, destinations))
 
 
 class AdjacencyMatrixFA:
@@ -128,20 +183,29 @@ def tensor_based_rpq(
     final_nodes: set[int],
     matrix_format: str = "csr",
 ) -> set[tuple[int, int]]:
-    graph_fa = AdjacencyMatrixFA(
-        graph_to_nfa(graph, start_nodes, final_nodes), matrix_format=matrix_format
-    )
     regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex), matrix_format=matrix_format)
-    intersection = intersect_automata(graph_fa, regex_fa, matrix_format)
+    nodes, matrices, starts, finals = _prepare_graph(
+        graph, start_nodes, final_nodes, regex_fa.matrices, matrix_format
+    )
+    if not len(starts) or not finals.any() or not regex_fa.start_states:
+        return set()
+
+    intersection = AdjacencyMatrixFA(matrix_format=matrix_format)
+    n_regex = regex_fa.num_states
+    intersection.num_states = len(nodes) * n_regex
+    intersection.matrices = {
+        symbol: kron(matrix, regex_fa.matrices[symbol], format=matrix_format)
+        for symbol, matrix in matrices.items()
+    }
     closure = intersection.transitive_closure()
 
-    n2 = regex_fa.num_states
-    starts = sorted(intersection.start_states)
-    finals = sorted(intersection.final_states)
-    reachable = closure[starts][:, finals].tocoo()
-    start_nodes_by_row = [graph_fa.index_to_state[i // n2].value for i in starts]
-    final_nodes_by_column = [graph_fa.index_to_state[i // n2].value for i in finals]
-    return {
-        (start_nodes_by_row[row], final_nodes_by_column[column])
-        for row, column in zip(reachable.row, reachable.col)
-    }
+    regex_starts = sorted(regex_fa.start_states)
+    product_starts = (starts[:, None] * n_regex + regex_starts).ravel()
+    reachable = closure[product_starts].tocoo()
+    targets = reachable.col // n_regex
+    accepting = np.zeros(n_regex, dtype=bool)
+    accepting[list(regex_fa.final_states)] = True
+    selected = accepting[reachable.col % n_regex] & finals[targets]
+    return _extract_pairs(
+        nodes, starts, reachable.row[selected], targets[selected], len(regex_starts)
+    )

@@ -2,8 +2,8 @@ import numpy as np
 from networkx import MultiDiGraph
 from scipy.sparse import csc_matrix, csr_matrix, identity, kron, spmatrix
 
-from project.automata import graph_to_nfa, regex_to_dfa
-from project.rpq import AdjacencyMatrixFA
+from project.automata import regex_to_dfa
+from project.rpq import AdjacencyMatrixFA, _extract_pairs, _prepare_graph
 
 
 def ms_bfs_based_rpq(
@@ -17,21 +17,21 @@ def ms_bfs_based_rpq(
     if matrix_format not in ("csr", "csc") or front_format not in ("csr", "csc"):
         raise ValueError("Формат должен быть 'csr' или 'csc'")
 
-    graph_fa = AdjacencyMatrixFA(
-        graph_to_nfa(graph, start_nodes, final_nodes), matrix_format=matrix_format
-    )
     regex_fa = AdjacencyMatrixFA(regex_to_dfa(regex), matrix_format=matrix_format)
+    nodes, matrices, starts, finals = _prepare_graph(
+        graph, start_nodes, final_nodes, regex_fa.matrices, matrix_format
+    )
     if (
         not regex_fa.start_states
         or not regex_fa.final_states
-        or not graph_fa.start_states
+        or not len(starts)
+        or not finals.any()
     ):
         return set()
 
-    starts = sorted(graph_fa.start_states)
     regex_start = next(iter(regex_fa.start_states))
     n_regex = regex_fa.num_states
-    n_graph = graph_fa.num_states
+    n_graph = len(nodes)
 
     front_type = csr_matrix if front_format == "csr" else csc_matrix
     front = front_type(
@@ -50,9 +50,9 @@ def ms_bfs_based_rpq(
                 regex_fa.matrices[symbol].T,
                 format=matrix_format,
             ).astype(bool),
-            graph_fa.matrices[symbol],
+            matrices[symbol],
         )
-        for symbol in regex_fa.matrices.keys() & graph_fa.matrices.keys()
+        for symbol in matrices
     ]
 
     while front.nnz > 0:
@@ -67,12 +67,9 @@ def ms_bfs_based_rpq(
         for i in range(len(starts))
         for regex_final in sorted(regex_fa.final_states)
     ]
-    final_columns = sorted(graph_fa.final_states)
-    reached = visited[final_rows][:, final_columns].tocoo()
+    reached = visited[final_rows].tocoo()
     n_finals = len(regex_fa.final_states)
-    start_nodes_by_row = [graph_fa.index_to_state[i].value for i in starts]
-    final_nodes_by_column = [graph_fa.index_to_state[i].value for i in final_columns]
-    return {
-        (start_nodes_by_row[row // n_finals], final_nodes_by_column[column])
-        for row, column in zip(reached.row, reached.col)
-    }
+    selected = finals[reached.col]
+    return _extract_pairs(
+        nodes, starts, reached.row[selected], reached.col[selected], n_finals
+    )
