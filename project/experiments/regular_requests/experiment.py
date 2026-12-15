@@ -37,9 +37,11 @@ def write_measurement(
     pairs,
     matrix_format="csr",
     front_format=None,
+    output_dir=MEASUREMENT_DIR,
 ):
-    MEASUREMENT_DIR.mkdir(parents=True, exist_ok=True)
-    path = MEASUREMENT_DIR / f"{name}_formats.csv"
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / f"{name}_formats.csv"
     is_new = not path.exists()
 
     with path.open("a", newline="", encoding="utf-8") as file:
@@ -108,16 +110,25 @@ def print_times(name, times):
     print(f"\nСреднее время: {sum(times) / len(times):.3f} с")
 
 
-def main():
-    name = "pmd"
-    seed = 42
-    regex = "assign alloc"
-    counts = [1, 16, 128, 1024]
+def run_experiment(
+    graph_name,
+    queries,
+    source_counts,
+    seeds=(42,),
+    repeats=40,
+    output_dir=MEASUREMENT_DIR,
+):
+    """Загрузить один граф, выполнить замеры и вернуть путь к CSV.
 
-    graph = load_graph(name)
+    queries — список запросов, source_counts — список чисел стартовых вершин.
+    Для каждого варианта выполняется один прогрев и repeats замеров.
+    """
+    path = Path(output_dir) / f"{graph_name}_formats.csv"
+    if path.exists():
+        raise FileExistsError(f"{path} уже существует. Выберите новый output_dir.")
+
+    graph = load_graph(graph_name)
     finals = set(graph.nodes)
-
-    # Имена вариантов также различаются в CSV и на существующих графиках.
     variants = [
         (f"MS-BFS/{m}/{f}", ms_bfs_based_rpq, {"matrix_format": m, "front_format": f})
         for m in ("csr", "csc")
@@ -126,36 +137,60 @@ def main():
         (f"Tensor/{m}", tensor_based_rpq, {"matrix_format": m}) for m in ("csr", "csc")
     ]
 
-    for count in counts:
-        starts = cfpq_data.generate_multiple_source(graph, count, seed=seed)
-        reference = None
-
-        for algorithm, func, params in variants:
-            times = []
-            result = measure(times, func, regex, graph, starts, finals, 5, **params)
-            if reference is None:
-                reference = result
-            assert result == reference, (
-                f"Ответы различаются при {count} стартах: {algorithm}"
-            )
-
-            for repeat, seconds in enumerate(times, start=1):
-                write_measurement(
-                    name,
-                    graph,
-                    regex,
-                    starts,
-                    seed,
-                    algorithm,
-                    repeat,
-                    seconds,
-                    result,
-                    **params,
+    for seed in seeds:
+        for count in source_counts:
+            starts = cfpq_data.generate_multiple_source(graph, count, seed=seed)
+            for regex in queries:
+                reference = None
+                print(
+                    f"Граф: {graph_name}; запрос: {regex}; стартов: {count}; seed: {seed}"
                 )
+                for algorithm, func, params in variants:
+                    times = []
+                    result = measure(
+                        times,
+                        func,
+                        regex,
+                        graph,
+                        starts,
+                        finals,
+                        repeats,
+                        **params,
+                    )
+                    if reference is None:
+                        reference = result
+                    if result != reference:
+                        raise AssertionError(
+                            f"Ответы различаются: {graph_name}, {regex}, "
+                            f"{count} стартов, seed={seed}, {algorithm}"
+                        )
+                    for repeat, seconds in enumerate(times, start=1):
+                        write_measurement(
+                            graph_name,
+                            graph,
+                            regex,
+                            starts,
+                            seed,
+                            algorithm,
+                            repeat,
+                            seconds,
+                            result,
+                            output_dir=output_dir,
+                            **params,
+                        )
+                    print_times(algorithm, times)
+                print(f"Найдено пар: {len(reference)}\n")
+    return path
 
-            print_times(algorithm, times)
 
-        print(f"Стартов: {count}, найдено пар: {len(reference)}\n")
+def main():
+    run_experiment(
+        graph_name="pmd",
+        queries=["assign alloc"],
+        source_counts=[1, 16, 128, 1024],
+        seeds=[42],
+        repeats=5,
+    )
 
 
 if __name__ == "__main__":
