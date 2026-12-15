@@ -34,6 +34,9 @@ def load_data(name, folder=MEASUREMENT_DIR):
             "Повторяются номера замеров одной конфигурации. "
             "Храните разные запуски в отдельных CSV, чтобы не смешивать серии."
         )
+    for column in ("backend", "threads", "prepared"):
+        if column in df and df[column].nunique(dropna=False) != 1:
+            raise ValueError(f"Не смешивайте разные {column} в одной серии")
     return df
 
 
@@ -130,6 +133,10 @@ def plot_data(data, folder=PLOTS_DIR):
             "Среднее ± выборочное стандартное отклонение s; "
             + "; ".join(repeat_labels),
         ]
+        if {"backend", "threads", "prepared"}.issubset(data.columns):
+            row = data.iloc[0]
+            scope = "общая подготовка вне замера" if row["prepared"] else "полный вызов"
+            notes.append(f"{row['backend']}, потоков: {row['threads']}; {scope}")
         if (group["count"] == 1).any():
             notes.append("Точки с n=1: разброс не оценён")
         if (group["count"] <= 20).any():

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from itertools import chain, product
 from typing import Iterable
 
@@ -9,11 +10,42 @@ from scipy.sparse import csc_matrix, csr_matrix, identity, kron, lil_matrix, spm
 from project.automata import regex_to_dfa
 
 
-def _prepare_graph(graph, start_nodes, final_nodes, symbols, matrix_format):
+@dataclass
+class PreparedGraph:
+    nodes: list
+    indices: dict
+    coordinates: dict
+
+    def __iter__(self):
+        return iter(self.nodes)
+
+    def __len__(self):
+        return len(self.nodes)
+
+
+def prepare_graph(graph):
     nodes = list(graph)
     indices = {node: i for i, node in enumerate(nodes)}
+    coordinates = {}
+    for source, target, label in graph.edges(data="label"):
+        rows, columns = coordinates.setdefault(label, ([], []))
+        rows.append(indices[source])
+        columns.append(indices[target])
+    coordinates = {
+        label: (np.asarray(rows, dtype=np.intp), np.asarray(columns, dtype=np.intp))
+        for label, (rows, columns) in coordinates.items()
+    }
+    return PreparedGraph(nodes, indices, coordinates)
+
+
+def _prepare_graph(graph, start_nodes, final_nodes, symbols, matrix_format):
+    prepared = isinstance(graph, PreparedGraph)
+    nodes = graph.nodes if prepared else list(graph)
+    indices = graph.indices if prepared else {node: i for i, node in enumerate(nodes)}
     for node in chain(start_nodes or (), final_nodes or ()):
         if node not in indices:
+            if prepared and nodes is graph.nodes:
+                nodes, indices = nodes.copy(), indices.copy()
             indices[node] = len(nodes)
             nodes.append(node)
 
@@ -33,13 +65,20 @@ def _prepare_graph(graph, start_nodes, final_nodes, symbols, matrix_format):
         finals[final_indices] = True
 
     labels = {symbol.value: symbol for symbol in symbols}
-    coordinates = {label: ([], []) for label in labels}
-    for source, target, label in graph.edges(data="label"):
-        positions = coordinates.get(label)
-        if positions is not None:
-            rows, columns = positions
-            rows.append(indices[source])
-            columns.append(indices[target])
+    if prepared:
+        coordinates = {
+            label: graph.coordinates[label]
+            for label in labels
+            if label in graph.coordinates
+        }
+    else:
+        coordinates = {label: ([], []) for label in labels}
+        for source, target, label in graph.edges(data="label"):
+            positions = coordinates.get(label)
+            if positions is not None:
+                rows, columns = positions
+                rows.append(indices[source])
+                columns.append(indices[target])
     matrix_type = csr_matrix if matrix_format == "csr" else csc_matrix
     matrices = {
         labels[label]: matrix_type(
@@ -47,7 +86,7 @@ def _prepare_graph(graph, start_nodes, final_nodes, symbols, matrix_format):
             shape=(len(nodes), len(nodes)),
         )
         for label, (rows, columns) in coordinates.items()
-        if rows
+        if len(rows)
     }
     return nodes, matrices, starts, finals
 

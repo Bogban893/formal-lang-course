@@ -5,7 +5,7 @@ from pathlib import Path
 
 from networkx import MultiDiGraph
 
-from project.rpq import tensor_based_rpq
+from project.rpq import tensor_based_rpq, prepare_graph
 from project.ms_bfs_rpq import ms_bfs_based_rpq
 import cfpq_data
 
@@ -38,6 +38,11 @@ def write_measurement(
     matrix_format="csr",
     front_format=None,
     output_dir=MEASUREMENT_DIR,
+    backend="scipy",
+    threads=1,
+    prepared=False,
+    preparation_seconds=0.0,
+    edge_count=None,
 ):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -62,6 +67,10 @@ def write_measurement(
                     "repeat",
                     "seconds",
                     "pairs",
+                    "backend",
+                    "threads",
+                    "prepared",
+                    "preparation_seconds",
                 ]
             )
 
@@ -69,7 +78,7 @@ def write_measurement(
             [
                 name,
                 graph.number_of_nodes(),
-                graph.number_of_edges(),
+                graph.number_of_edges() if edge_count is None else edge_count,
                 regex,
                 len(sources),
                 seed,
@@ -79,6 +88,10 @@ def write_measurement(
                 repeat,
                 f"{seconds:.6f}",
                 len(pairs),
+                backend,
+                threads,
+                prepared,
+                f"{preparation_seconds:.6f}",
             ]
         )
 
@@ -119,24 +132,44 @@ def run_experiment(
     seeds=(42,),
     repeats=40,
     output_dir=MEASUREMENT_DIR,
+    backend="scipy",
+    threads=4,
+    prepared=False,
 ):
-    """Загрузить один граф, выполнить замеры и вернуть путь к CSV.
+    if backend not in ("scipy", "graphblas"):
+        raise ValueError("backend должен быть 'scipy' или 'graphblas'")
+    if threads < 1:
+        raise ValueError("threads должно быть положительным")
+    bfs, tensor = ms_bfs_based_rpq, tensor_based_rpq
+    if backend == "graphblas":
+        from project.graphblas_rpq import ms_bfs_based_rpq as bfs
+        from project.graphblas_rpq import tensor_based_rpq as tensor
 
-    queries — список запросов, source_counts — список чисел стартовых вершин.
-    Для каждого варианта выполняется один прогрев и repeats замеров.
-    """
     path = Path(output_dir) / f"{graph_name}_formats.csv"
     if path.exists():
         raise FileExistsError(f"{path} уже существует. Выберите новый output_dir.")
 
     graph = load_graph(graph_name)
-    finals = set(graph.nodes)
+    edge_count = graph.number_of_edges()
+    started = perf_counter()
+    data = prepare_graph(graph) if prepared else graph
+    preparation_seconds = perf_counter() - started if prepared else 0.0
+    if prepared:
+        print(f"Общая подготовка графа: {preparation_seconds:.3f} с", flush=True)
+    finals = set()  # По соглашению пустое множество означает все вершины.
+    prefix = f"GB{threads}/" if backend == "graphblas" else ""
+    common = {"threads": threads} if backend == "graphblas" else {}
     variants = [
-        (f"MS-BFS/{m}/{f}", ms_bfs_based_rpq, {"matrix_format": m, "front_format": f})
+        (
+            prefix + f"MS-BFS/{m}/{f}",
+            bfs,
+            {"matrix_format": m, "front_format": f, **common},
+        )
         for m in ("csr", "csc")
         for f in ("csr", "csc")
     ] + [
-        (f"Tensor/{m}", tensor_based_rpq, {"matrix_format": m}) for m in ("csr", "csc")
+        (prefix + f"Tensor/{m}", tensor, {"matrix_format": m, **common})
+        for m in ("csr", "csc")
     ]
 
     for seed in seeds:
@@ -148,12 +181,13 @@ def run_experiment(
                     f"Граф: {graph_name}; запрос: {regex}; стартов: {count}; seed: {seed}"
                 )
                 for algorithm, func, params in variants:
+                    print(f"Замер: {algorithm}", flush=True)
                     times = []
                     result = measure(
                         times,
                         func,
                         regex,
-                        graph,
+                        data,
                         starts,
                         finals,
                         repeats,
@@ -178,7 +212,13 @@ def run_experiment(
                             seconds,
                             result,
                             output_dir=output_dir,
-                            **params,
+                            matrix_format=params["matrix_format"],
+                            front_format=params.get("front_format"),
+                            backend=backend,
+                            threads=threads if backend == "graphblas" else 1,
+                            prepared=prepared,
+                            preparation_seconds=preparation_seconds,
+                            edge_count=edge_count,
                         )
                     print_times(algorithm, times)
                     del result

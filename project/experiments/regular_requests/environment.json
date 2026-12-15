@@ -11,11 +11,13 @@
     "pyformlang": "1.0.7",
     "cfpq-data": "4.0.3",
     "pandas": "2.2.1",
-    "matplotlib": "3.11.2"
+    "matplotlib": "3.11.2",
+    "python-graphblas": "2026.11.0",
+    "suitesparse-graphblas": "10.5.3.0"
   },
   "conditions": {
     "power_mode": "TODO: питание от сети/батареи и режим энергопотребления",
     "background_load": "TODO: какие фоновые приложения работали во время замеров",
-    "threads": "TODO: число потоков вычислительных библиотек; сейчас явно не задано"
+    "threads": "SuiteSparse:GraphBLAS: 8 нативных потока на вызов; конфигурации выполняются последовательно"
   }
 }
