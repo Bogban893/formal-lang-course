@@ -1,0 +1,74 @@
+import csv
+import weakref
+
+import networkx as nx
+import pytest
+
+from project.experiments.regular_requests import experiment
+
+
+def test_repeated_measurements_release_previous_answer():
+    references = []
+
+    def query(*args):
+        assert all(reference() is None for reference in references)
+        answer = {(10, 30)}
+        references.append(weakref.ref(answer))
+        return answer
+
+    times = []
+    result = experiment.measure(times, query, "a", None, {10}, {30}, run=3)
+    assert result == {(10, 30)}
+    assert len(times) == 3
+    assert len(references) == 4  # One warmup and three measured calls.
+
+
+@pytest.mark.parametrize("backend", ["scipy", "graphblas"])
+@pytest.mark.parametrize("prepared", [False, True])
+def test_experiment_writes_each_format_and_protects_results(
+    tmp_path, monkeypatch, backend, prepared
+):
+    if backend == "graphblas":
+        pytest.importorskip("graphblas")
+    graph = nx.MultiDiGraph()
+    graph.add_edge(10, 30, label="a")
+    graph.add_edge(30, 70, label="b")
+    loads = []
+    edge_counts = []
+    original_edge_count = graph.number_of_edges
+
+    def count_edges():
+        edge_counts.append(1)
+        return original_edge_count()
+
+    monkeypatch.setattr(graph, "number_of_edges", count_edges)
+
+    def load(name):
+        loads.append(name)
+        return graph
+
+    monkeypatch.setattr(experiment, "load_graph", load)
+    path = experiment.run_experiment(
+        "tiny",
+        ["a", "a b"],
+        [1, 3],
+        repeats=1,
+        output_dir=tmp_path,
+        backend=backend,
+        prepared=prepared,
+        threads=2,
+    )
+    assert loads == ["tiny"]
+    assert len(edge_counts) == 1
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 24
+    assert len({row["algorithm"] for row in rows}) == 6
+    assert {row["edges"] for row in rows} == {"2"}
+    assert {row["pairs"] for row in rows if row["sources"] == "3"} == {"1"}
+    assert {row["backend"] for row in rows} == {backend}
+    assert {row["prepared"] for row in rows} == {str(prepared)}
+    assert {row["threads"] for row in rows} == {"2" if backend == "graphblas" else "1"}
+    assert all(float(row["preparation_seconds"]) > 0 for row in rows) == prepared
+    with pytest.raises(FileExistsError):
+        experiment.run_experiment("tiny", ["a"], [1], repeats=1, output_dir=tmp_path)

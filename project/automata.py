@@ -19,20 +19,23 @@ def graph_to_nfa(
 ) -> NondeterministicFiniteAutomaton:
     nfa = NondeterministicFiniteAutomaton()
 
-    for node in graph.nodes:
-        nfa.states.add(State(node))
+    states = {node: State(node) for node in graph.nodes}
+    symbols = {}
+    nfa.states.update(states.values())
 
     for u, v, data in graph.edges(data=True):
         label = data.get("label")
         if label is not None:
-            nfa.add_transition(State(u), Symbol(label), State(v))
+            if label not in symbols:
+                symbols[label] = Symbol(label)
+            nfa.add_transition(states[u], symbols[label], states[v])
 
     actual_start = start_states if start_states else graph.nodes()
     for node in actual_start:
-        nfa.add_start_state(State(node))
+        nfa.add_start_state(states[node] if node in states else State(node))
 
     actual_final = final_states if final_states else graph.nodes()
     for node in actual_final:
-        nfa.add_final_state(State(node))
+        nfa.add_final_state(states[node] if node in states else State(node))
 
     return nfa
