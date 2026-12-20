@@ -1,5 +1,8 @@
 import shutil
 import csv
+import json
+import logging
+from collections import Counter
 from time import perf_counter
 from pathlib import Path
 
@@ -7,6 +10,7 @@ from networkx import MultiDiGraph
 
 from project.rpq import tensor_based_rpq, prepare_graph
 from project.ms_bfs_rpq import ms_bfs_based_rpq
+from project.graph import get_graph_info
 import cfpq_data
 
 GRAPHS_DIR = Path(__file__).resolve().parent / "data"
@@ -49,51 +53,29 @@ def write_measurement(
     path = output_dir / f"{name}_formats.csv"
     is_new = not path.exists()
 
+    row = {
+        "graph": name,
+        "nodes": graph.number_of_nodes(),
+        "edges": graph.number_of_edges() if edge_count is None else edge_count,
+        "regex": regex,
+        "sources": len(sources),
+        "seed": seed,
+        "algorithm": algorithm,
+        "matrix_format": matrix_format,
+        "front_format": front_format,
+        "repeat": repeat,
+        "seconds": f"{seconds:.6f}",
+        "pairs": len(pairs),
+        "backend": backend,
+        "threads": threads,
+        "prepared": prepared,
+        "preparation_seconds": f"{preparation_seconds:.6f}",
+    }
     with path.open("a", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-
+        writer = csv.DictWriter(file, fieldnames=row)
         if is_new:
-            writer.writerow(
-                [
-                    "graph",
-                    "nodes",
-                    "edges",
-                    "regex",
-                    "sources",
-                    "seed",
-                    "algorithm",
-                    "matrix_format",
-                    "front_format",
-                    "repeat",
-                    "seconds",
-                    "pairs",
-                    "backend",
-                    "threads",
-                    "prepared",
-                    "preparation_seconds",
-                ]
-            )
-
-        writer.writerow(
-            [
-                name,
-                graph.number_of_nodes(),
-                graph.number_of_edges() if edge_count is None else edge_count,
-                regex,
-                len(sources),
-                seed,
-                algorithm,
-                matrix_format,
-                front_format,
-                repeat,
-                f"{seconds:.6f}",
-                len(pairs),
-                backend,
-                threads,
-                prepared,
-                f"{preparation_seconds:.6f}",
-            ]
-        )
+            writer.writeheader()
+        writer.writerow(row)
 
 
 def measure(times, func, regex, graph, starts, finals=None, run=10, **kwargs):
@@ -103,19 +85,14 @@ def measure(times, func, regex, graph, starts, finals=None, run=10, **kwargs):
 
     func(*args, **kwargs)
     result = None
-    for _ in range(run):
+    for repeat in range(1, run + 1):
         result = None
         started = perf_counter()
         result = func(*args, **kwargs)
         times.append(perf_counter() - started)
+        logging.info("Повтор %s/%s: %.3f с", repeat, run, times[-1])
 
     return result
-
-
-def all_pairs_with_filter(regex, graph, starts, finals):
-    all_nodes = set(graph.nodes)
-    all_pairs = tensor_based_rpq(regex, graph, all_nodes, finals)
-    return {(u, v) for u, v in all_pairs if u in starts}
 
 
 def print_times(name, times):
@@ -150,12 +127,37 @@ def run_experiment(
         raise FileExistsError(f"{path} уже существует. Выберите новый output_dir.")
 
     graph = load_graph(graph_name)
-    edge_count = graph.number_of_edges()
+    info = get_graph_info(graph_name, graph)
+    edge_count = info.number_of_edges
     started = perf_counter()
     data = prepare_graph(graph) if prepared else graph
     preparation_seconds = perf_counter() - started if prepared else 0.0
     if prepared:
         print(f"Общая подготовка графа: {preparation_seconds:.3f} с", flush=True)
+    frequencies = (
+        {label: len(rows) for label, (rows, _) in data.coordinates.items()}
+        if prepared
+        else Counter(label for _, _, label in graph.edges(data="label"))
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / f"{graph_name}_graph.json").write_text(
+        json.dumps(
+            {
+                "nodes": len(graph),
+                "edges": edge_count,
+                "labels": sorted(info.labels),
+                "label_frequencies": dict(Counter(frequencies).most_common()),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    source_counts = (
+        source_counts(len(graph)) if callable(source_counts) else source_counts
+    )
+    seeds = tuple(seeds)
     finals = set()  # По соглашению пустое множество означает все вершины.
     prefix = f"GB{threads}/" if backend == "graphblas" else ""
     common = {"threads": threads} if backend == "graphblas" else {}
@@ -174,6 +176,9 @@ def run_experiment(
 
     for seed in seeds:
         for count in source_counts:
+            # V — один и тот же набор при любом seed; измеряем его один раз.
+            if count == len(graph) and seed != seeds[0]:
+                continue
             starts = cfpq_data.generate_multiple_source(graph, count, seed=seed)
             for regex in queries:
                 reference = None
@@ -182,6 +187,14 @@ def run_experiment(
                 )
                 for algorithm, func, params in variants:
                     print(f"Замер: {algorithm}", flush=True)
+                    logging.info(
+                        "Замер: %s; %s; seed=%s; sources=%s; %s",
+                        graph_name,
+                        regex,
+                        seed,
+                        count,
+                        algorithm,
+                    )
                     times = []
                     result = measure(
                         times,

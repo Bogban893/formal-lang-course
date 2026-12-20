@@ -12,7 +12,6 @@ GROUP_COLUMNS = ["graph", "regex", "seed", "sources", "algorithm"]
 
 
 def load_data(name, folder=MEASUREMENT_DIR):
-    """Загрузить исходные замеры, сохранив их для анализа распределения."""
     path = Path(folder) / f"{name}.csv"
     df = pd.read_csv(path)
     required = GROUP_COLUMNS + ["repeat", "seconds"]
@@ -41,7 +40,6 @@ def load_data(name, folder=MEASUREMENT_DIR):
 
 
 def summarize(data):
-    """s — выборочное стандартное отклонение (ddof=1), не доверительный интервал."""
     summary = (
         data.groupby(GROUP_COLUMNS)["seconds"]
         .agg(["mean", "std", "count"])
@@ -54,11 +52,39 @@ def summarize(data):
         np.where(summary["count"] <= 20, "pilot", "measured"),
     )
     summary["high_variability"] = summary["cv_percent"] > 10
+    if "nodes" in data:
+        summary = summary.merge(
+            data[["graph", "nodes"]].drop_duplicates(),
+            on="graph",
+            validate="many_to_one",
+        )
     return summary
 
 
+def with_shared_full_sources(summary):
+    result = summary.copy()
+    result["full_sources_shared"] = False
+    if "nodes" not in result:
+        return result
+    shared = []
+    for _, group in result.groupby(["graph", "regex"]):
+        full = group.loc[group["sources"] == group["nodes"]]
+        full = full.sort_values("seed").drop_duplicates("algorithm")
+        if full.empty:
+            continue
+        for seed in group["seed"].unique():
+            existing = group.loc[
+                (group["seed"] == seed) & (group["sources"] == group["nodes"]),
+                "algorithm",
+            ]
+            missing = full.loc[~full["algorithm"].isin(existing)].copy()
+            missing["seed"] = seed
+            missing["full_sources_shared"] = True
+            shared.append(missing)
+    return pd.concat([result, *shared], ignore_index=True)
+
+
 def save_figure(fig, stem):
-    """Сохранять после добавления всех подписей; PDF сохраняет векторный текст."""
     for extension in ("png", "pdf"):
         path = stem.with_suffix(f".{extension}")
         fig.savefig(path, dpi=180, bbox_inches="tight")
@@ -67,17 +93,15 @@ def save_figure(fig, stem):
 
 
 def plot_data(data, folder=PLOTS_DIR):
-    """Построить сравнение средних и гистограммы по исходным замерам."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     summary = summarize(data)
     summary.to_csv(folder / "summary.csv", index=False)
 
-    groups = summary.groupby(["graph", "regex", "seed"])
+    groups = with_shared_full_sources(summary).groupby(["graph", "regex", "seed"])
 
     for number, ((graph, regex, seed), group) in enumerate(groups, start=1):
         fig, ax = plt.subplots(figsize=(9, 6))
-        repeat_labels = []
 
         for index, (algorithm, part) in enumerate(group.groupby("algorithm")):
             part = part.sort_values("sources")
@@ -85,12 +109,11 @@ def plot_data(data, folder=PLOTS_DIR):
             ax.plot(
                 part["sources"],
                 part["mean"],
-                marker=("o", "s", "^", "D")[index % 4],
+                marker=("o", "s", "^", "D", "v", "P")[index % 6],
                 linestyle=("-", "--", "-.", ":")[index % 4],
                 color=color,
                 label=algorithm,
             )
-            # При единственном замере s не определено: не подменяем его нулём.
             estimated = part.loc[part["count"] >= 2]
             ax.errorbar(
                 estimated["sources"],
@@ -100,24 +123,15 @@ def plot_data(data, folder=PLOTS_DIR):
                 color=color,
                 capsize=4,
             )
-            for _, row in part.loc[part["count"] == 1].iterrows():
-                ax.annotate(
-                    "n=1",
-                    (row["sources"], row["mean"]),
-                    xytext=(0, 9),
-                    textcoords="offset points",
-                    ha="center",
-                )
-            low, high = part["count"].min(), part["count"].max()
-            repeat_labels.append(
-                f"{algorithm}: n={low}"
-                if low == high
-                else f"{algorithm}: n={low}–{high}"
-            )
-
         sources = sorted(group["sources"].unique())
         ax.set_xscale("log", base=2)
-        ax.set_xticks(sources, labels=[str(s) for s in sources])
+        ax.set_xticks(
+            sources,
+            labels=[f"{s:,}".replace(",", " ") for s in sources],
+            rotation=45,
+            ha="right",
+            rotation_mode="anchor",
+        )
 
         ax.set_title(f"Граф {graph}, запрос «{regex}», seed={seed}", fontsize=14)
         ax.set_xlabel(
@@ -129,10 +143,13 @@ def plot_data(data, folder=PLOTS_DIR):
         ax.spines[["top", "right"]].set_visible(False)
         ax.legend(frameon=False, fontsize=11)
 
-        notes = [
-            "Среднее ± выборочное стандартное отклонение s; "
-            + "; ".join(repeat_labels),
-        ]
+        low, high = group["count"].min(), group["count"].max()
+        repeats = f"n={low}" if low == high else f"n={low}–{high}"
+        notes = ["Среднее ± выборочное стандартное отклонение s; " + repeats]
+        if group["full_sources_shared"].any():
+            notes.append(
+                "Точка S=V общая: использованы замеры полного множества при первом seed"
+            )
         if {"backend", "threads", "prepared"}.issubset(data.columns):
             row = data.iloc[0]
             scope = "общая подготовка вне замера" if row["prepared"] else "полный вызов"
@@ -140,9 +157,9 @@ def plot_data(data, folder=PLOTS_DIR):
         if (group["count"] == 1).any():
             notes.append("Точки с n=1: разброс не оценён")
         if (group["count"] <= 20).any():
-            notes.append("Предварительные серии: есть точки с числом повторов n ≤ 20")
+            notes.append("Пилотная серия: есть точки с n ≤ 20")
         if group["high_variability"].any():
-            notes.append("Есть точки с s / среднее > 10%: требуется анализ разброса")
+            notes.append("Есть точки с CV > 10%; см. гистограммы")
         fig.text(0.5, 0.02, "\n".join(notes), ha="center", fontsize=10)
         fig.tight_layout(rect=(0, 0.05 + 0.035 * len(notes), 1, 1))
         save_figure(fig, folder / f"{graph}_{number}")
@@ -155,17 +172,18 @@ def plot_data(data, folder=PLOTS_DIR):
 
 
 def plot_histograms(data, folder, prefix):
-    """Не удаляем выбросы; показываем все времена каждой конфигурации."""
     for sources, group in data.groupby("sources"):
         algorithms = list(group.groupby("algorithm"))
+        columns = min(3, len(algorithms))
+        rows = (len(algorithms) + columns - 1) // columns
         fig, axes = plt.subplots(
-            1,
-            len(algorithms),
-            figsize=(5 * len(algorithms), 4.5),
+            rows,
+            columns,
+            figsize=(5 * columns, 4.5 * rows),
             squeeze=False,
         )
         for index, (algorithm, part) in enumerate(algorithms):
-            ax = axes[0, index]
+            ax = axes.flat[index]
             times = part["seconds"]
             ax.hist(
                 times,
@@ -174,7 +192,12 @@ def plot_histograms(data, folder, prefix):
                 alpha=0.75,
                 edgecolor="white",
             )
-            ax.axvline(times.mean(), color="black", linestyle="--", label="Среднее")
+            ax.axvline(
+                times.mean(),
+                color=plt.rcParams["text.color"],
+                linestyle="--",
+                label="Среднее",
+            )
             ax.set_title(f"{algorithm}, n={len(times)}", fontsize=13)
             ax.set_xlabel("Время, с", fontsize=12)
             ax.set_ylabel("Количество замеров", fontsize=12)
@@ -182,6 +205,8 @@ def plot_histograms(data, folder, prefix):
             ax.grid(axis="y", alpha=0.2)
             ax.spines[["top", "right"]].set_visible(False)
             ax.legend(frameon=False)
+        for ax in list(axes.flat)[len(algorithms) :]:
+            ax.set_visible(False)
         row = group.iloc[0]
         fig.suptitle(
             f"{row['graph']}: {row['regex']}; стартов: {sources}; seed={row['seed']}",
@@ -195,7 +220,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Анализ сохранённых замеров RPQ")
     parser.add_argument("name", nargs="?", default="pmd", help="Имя CSV без расширения")
     args = parser.parse_args()
-    # В PDF используем векторные TrueType-шрифты.
     with plt.rc_context({"pdf.fonttype": 42}):
         summary = plot_data(load_data(args.name))
     print(summary.to_string(index=False, float_format=lambda x: f"{x:.3g}"))

@@ -13,11 +13,13 @@
     "pandas": "2.2.1",
     "matplotlib": "3.11.2",
     "python-graphblas": "2026.11.0",
-    "suitesparse-graphblas": "10.5.3.0"
+    "suitesparse-graphblas": "10.5.3.0",
+    "nbconvert": "7.18.0",
+    "ipykernel": "7.4.0"
   },
   "conditions": {
-    "power_mode": "TODO: питание от сети/батареи и режим энергопотребления",
-    "background_load": "TODO: какие фоновые приложения работали во время замеров",
-    "threads": "SuiteSparse:GraphBLAS: 8 нативных потока на вызов; конфигурации выполняются последовательно"
+    "power_mode": "Питание от сети; профиль ОС не меняется во время серии",
+    "background_load": "Остальные пользовательские приложения закрыты; запуск из терминала",
+    "threads": "SuiteSparse:GraphBLAS: до 8 нативных потоков; конфигурации выполняются последовательно"
   }
 }

@@ -17,9 +17,15 @@ dependencies = [
     "scipy>=1.14.1",
     "grammarinator @ git+https://github.com/renatahodovan/grammarinator.git@f3ffa71",
     "pyformlang>=1.0.7",
+    "python-graphblas==2026.11.0",
+    "suitesparse-graphblas==10.5.3.0",
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+    "nbconvert>=7.18,<8",
+    "ipykernel>=7.4,<8",
 ]
 readme = "README.md"
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 
 [build-system]
 requires = ["hatchling"]
