@@ -1,5 +1,6 @@
 from itertools import product
 import random
+from time import perf_counter
 
 import networkx as nx
 import pytest
@@ -69,3 +70,26 @@ def test_graphblas_storage_is_fixed(matrix_format):
     result.wait()
     assert result.ss.format == matrix_format
     assert result.ss.config["sparsity_control"] == {"sparse"}
+
+
+@pytest.mark.parametrize("matrix_format", ["csr", "csc"])
+@pytest.mark.parametrize("algorithm", ["tensor_based_rpq", "ms_bfs_based_rpq"])
+def test_profile_preserves_answers_and_counts_reachability(algorithm, matrix_format):
+    graph = nx.MultiDiGraph()
+    graph.add_edge(10, 20, label="a")
+    graph.add_edge(20, 30, label="a")
+    stages = {}
+    started = perf_counter()
+    answer = getattr(graphblas_rpq, algorithm)(
+        "a*", prepare_graph(graph), {10}, set(), matrix_format, profile=stages
+    )
+    elapsed = perf_counter() - started
+    assert answer == reference_rpq("a*", graph, {10}, set())
+    timings = [
+        stages[f"{stage}_seconds"] for stage in ("prepare", "compute", "extract")
+    ]
+    assert all(seconds >= 0 for seconds in timings)
+    assert sum(timings) <= elapsed
+    # Full closure has three reflexive and three nonempty paths; BFS visits only 10's row.
+    assert stages["reachability_nvals"] == (6 if algorithm == "tensor_based_rpq" else 3)
+    assert stages["mxm_calls"] > 0

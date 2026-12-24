@@ -1,6 +1,7 @@
 import csv
 import json
 import weakref
+from types import SimpleNamespace
 
 import networkx as nx
 import pytest
@@ -98,3 +99,51 @@ def test_full_source_set_is_measured_for_one_seed(tmp_path, monkeypatch):
     assert {row["seed"] for row in rows if row["sources"] == "3"} == {"42"}
     with pytest.raises(FileExistsError):
         experiment.run_experiment(**options)
+
+
+@pytest.mark.parametrize("fail_after_first", [False, True])
+def test_profile_runner_saves_cases_and_protects_results(
+    tmp_path, monkeypatch, fail_after_first
+):
+    pytest.importorskip("graphblas")
+    from project.experiments.regular_requests import profile_rpq
+
+    graph = nx.MultiDiGraph()
+    graph.add_edge(10, 30, label="a")
+    graph.add_edge(30, 70, label="a")
+    monkeypatch.setattr(profile_rpq, "load_graph", lambda _: graph)
+
+    class InlinePool:
+        def __init__(self, **options):
+            assert options == {"max_workers": 1, "max_tasks_per_child": 1}
+            self.calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def submit(self, function, *args):
+            self.calls += 1
+            if fail_after_first and self.calls > 1:
+                raise RuntimeError("worker failed")
+            return SimpleNamespace(result=lambda: function(*args))
+
+    monkeypatch.setattr(profile_rpq, "ProcessPoolExecutor", InlinePool)
+    path = tmp_path / "profile.csv"
+    if fail_after_first:
+        with pytest.raises(RuntimeError, match="worker failed"):
+            profile_rpq.profile_graphblas("tiny", "a*", 1, path, repeats=2)
+    else:
+        assert profile_rpq.profile_graphblas("tiny", "a*", 1, path, repeats=2) == path
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == (2 if fail_after_first else 24)
+    assert {row["repeat"] for row in rows} == {"1", "2"}
+    for count in {row["sources"] for row in rows}:
+        assert (
+            len({row["result_sha256"] for row in rows if row["sources"] == count}) == 1
+        )
+    with pytest.raises(FileExistsError):
+        profile_rpq.profile_graphblas("tiny", "a*", 1, path, repeats=2)

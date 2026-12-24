@@ -95,13 +95,6 @@ def measure(times, func, regex, graph, starts, finals=None, run=10, **kwargs):
     return result
 
 
-def print_times(name, times):
-    print(name)
-    for i, t in enumerate(times, start=1):
-        print(f"Прогон №{i}: {t:.3f} с", end="\t")
-    print(f"\nСреднее время: {sum(times) / len(times):.3f} с")
-
-
 def run_experiment(
     graph_name,
     queries,
@@ -176,7 +169,6 @@ def run_experiment(
 
     for seed in seeds:
         for count in source_counts:
-            # V — один и тот же набор при любом seed; измеряем его один раз.
             if count == len(graph) and seed != seeds[0]:
                 continue
             starts = cfpq_data.generate_multiple_source(graph, count, seed=seed)
@@ -187,14 +179,6 @@ def run_experiment(
                 )
                 for algorithm, func, params in variants:
                     print(f"Замер: {algorithm}", flush=True)
-                    logging.info(
-                        "Замер: %s; %s; seed=%s; sources=%s; %s",
-                        graph_name,
-                        regex,
-                        seed,
-                        count,
-                        algorithm,
-                    )
                     times = []
                     result = measure(
                         times,
@@ -233,21 +217,7 @@ def run_experiment(
                             preparation_seconds=preparation_seconds,
                             edge_count=edge_count,
                         )
-                    print_times(algorithm, times)
+                    print(f"Среднее время: {sum(times) / len(times):.3f} с")
                     del result
                 print(f"Найдено пар: {len(reference)}\n")
     return path
-
-
-def main():
-    run_experiment(
-        graph_name="pmd",
-        queries=["assign alloc"],
-        source_counts=[1, 16, 128, 1024],
-        seeds=[42],
-        repeats=5,
-    )
-
-
-if __name__ == "__main__":
-    main()

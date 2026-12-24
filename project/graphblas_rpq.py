@@ -1,5 +1,6 @@
 import graphblas as gb
 import numpy as np
+from time import perf_counter
 
 from project.automata import regex_to_dfa
 from project.rpq import AdjacencyMatrixFA, _extract_pairs, _prepare_graph
@@ -25,6 +26,15 @@ def _identity(size, matrix_format):
     return _format(gb.Vector.from_scalar(True, size).diag(), matrix_format)
 
 
+def _checkpoint(profile, stage, started, *matrices):
+    if profile is not None:
+        for matrix in matrices:
+            matrix.wait()
+        profile[stage] = perf_counter() - started
+        return perf_counter()
+    return 0.0
+
+
 def _prepare(regex, graph, start_nodes, final_nodes, matrix_format):
     if matrix_format not in ("csr", "csc"):
         raise ValueError("matrix_format должен быть 'csr' или 'csc'")
@@ -44,11 +54,19 @@ def _prepare(regex, graph, start_nodes, final_nodes, matrix_format):
 
 
 def tensor_based_rpq(
-    regex, graph, start_nodes, final_nodes, matrix_format="csr", threads=4
+    regex, graph, start_nodes, final_nodes, matrix_format="csr", threads=4, profile=None
 ):
     with gb.ss.Context(nthreads=threads):
+        tick = perf_counter() if profile is not None else 0.0
         automaton, nodes, matrices, regex_matrices, starts, finals = _prepare(
             regex, graph, start_nodes, final_nodes, matrix_format
+        )
+        tick = _checkpoint(
+            profile,
+            "prepare_seconds",
+            tick,
+            *matrices.values(),
+            *regex_matrices.values(),
         )
         if not len(starts) or not finals.any() or not automaton.start_states:
             return set()
@@ -59,7 +77,9 @@ def tensor_based_rpq(
             closure(accum=gb.binary.lor) << matrix.kronecker(
                 regex_matrices[symbol], gb.binary.land
             )
+        iterations = 0
         while True:
+            iterations += 1
             added = _empty(closure.nrows, closure.ncols, matrix_format)
             added(~closure.S) << closure.mxm(closure, gb.semiring.lor_land)
             added.wait()
@@ -67,6 +87,13 @@ def tensor_based_rpq(
                 break
             closure(accum=gb.binary.lor) << added
 
+        if profile is not None:
+            profile.update(
+                iterations=iterations,
+                mxm_calls=iterations,
+                reachability_nvals=closure.nvals,
+            )
+        tick = _checkpoint(profile, "compute_seconds", tick, closure)
         regex_starts = sorted(automaton.start_states)
         product_starts = (starts[:, None] * n_regex + regex_starts).ravel()
         reached = _new(closure[product_starts, :], matrix_format)
@@ -76,9 +103,11 @@ def tensor_based_rpq(
         accepting = np.zeros(n_regex, dtype=bool)
         accepting[list(automaton.final_states)] = True
         selected = accepting[columns % n_regex] & finals[targets]
-        return _extract_pairs(
+        result = _extract_pairs(
             nodes, starts, rows[selected], targets[selected], len(regex_starts)
         )
+        _checkpoint(profile, "extract_seconds", tick)
+        return result
 
 
 def ms_bfs_based_rpq(
@@ -89,12 +118,21 @@ def ms_bfs_based_rpq(
     matrix_format="csr",
     front_format="csr",
     threads=4,
+    profile=None,
 ):
     if front_format not in ("csr", "csc"):
         raise ValueError("front_format должен быть 'csr' или 'csc'")
     with gb.ss.Context(nthreads=threads):
+        tick = perf_counter() if profile is not None else 0.0
         automaton, nodes, matrices, regex_matrices, starts, finals = _prepare(
             regex, graph, start_nodes, final_nodes, matrix_format
+        )
+        tick = _checkpoint(
+            profile,
+            "prepare_seconds",
+            tick,
+            *matrices.values(),
+            *regex_matrices.values(),
         )
         if (
             not len(starts)
@@ -127,7 +165,9 @@ def ms_bfs_based_rpq(
             )
             for symbol, matrix in matrices.items()
         ]
+        iterations = 0
         while front.nvals:
+            iterations += 1
             next_front = _empty(front.nrows, front.ncols, front_format)
             for regex_step, graph_step in steps:
                 advanced = _new(
@@ -142,6 +182,14 @@ def ms_bfs_based_rpq(
             visited(accum=gb.binary.lor) << front
         visited.wait()
 
+        if profile is not None:
+            profile.update(
+                iterations=iterations,
+                mxm_calls=2 * len(steps) * iterations,
+                reachability_nvals=visited.nvals,
+                front_rows=front.nrows,
+            )
+        tick = _checkpoint(profile, "compute_seconds", tick, visited)
         final_rows = [
             i * n_regex + state
             for i in range(len(starts))
@@ -151,10 +199,12 @@ def ms_bfs_based_rpq(
         rows, targets, _ = reached.to_coo(values=False)
         rows = rows.astype(np.intp, copy=False)
         selected = finals[targets]
-        return _extract_pairs(
+        result = _extract_pairs(
             nodes,
             starts,
             rows[selected],
             targets[selected],
             len(automaton.final_states),
         )
+        _checkpoint(profile, "extract_seconds", tick)
+        return result

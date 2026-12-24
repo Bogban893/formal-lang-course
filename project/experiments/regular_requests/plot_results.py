@@ -1,4 +1,3 @@
-import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -215,12 +214,3 @@ def plot_histograms(data, folder, prefix):
         )
         fig.tight_layout()
         save_figure(fig, folder / f"{prefix}_sources_{sources}_hist")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Анализ сохранённых замеров RPQ")
-    parser.add_argument("name", nargs="?", default="pmd", help="Имя CSV без расширения")
-    args = parser.parse_args()
-    with plt.rc_context({"pdf.fonttype": 42}):
-        summary = plot_data(load_data(args.name))
-    print(summary.to_string(index=False, float_format=lambda x: f"{x:.3g}"))
