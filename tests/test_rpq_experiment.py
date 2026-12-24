@@ -1,4 +1,5 @@
 import csv
+import json
 import weakref
 
 import networkx as nx
@@ -70,5 +71,30 @@ def test_experiment_writes_each_format_and_protects_results(
     assert {row["prepared"] for row in rows} == {str(prepared)}
     assert {row["threads"] for row in rows} == {"2" if backend == "graphblas" else "1"}
     assert all(float(row["preparation_seconds"]) > 0 for row in rows) == prepared
+    metadata = json.loads((tmp_path / "tiny_graph.json").read_text())
+    assert metadata["label_frequencies"] == {"a": 1, "b": 1}
     with pytest.raises(FileExistsError):
         experiment.run_experiment("tiny", ["a"], [1], repeats=1, output_dir=tmp_path)
+
+
+def test_full_source_set_is_measured_for_one_seed(tmp_path, monkeypatch):
+    graph = nx.MultiDiGraph()
+    graph.add_edge(10, 30, label="a")
+    graph.add_edge(30, 70, label="a")
+    monkeypatch.setattr(experiment, "load_graph", lambda _: graph)
+    options = dict(
+        graph_name="tiny",
+        queries=["a"],
+        source_counts=lambda n: [1, n],
+        seeds=(42, 43, 44),
+        repeats=3,
+        prepared=True,
+        output_dir=tmp_path,
+    )
+    path = experiment.run_experiment(**options)
+    with path.open() as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 72  # Three small start sets and one full set, six variants.
+    assert {row["seed"] for row in rows if row["sources"] == "3"} == {"42"}
+    with pytest.raises(FileExistsError):
+        experiment.run_experiment(**options)
