@@ -151,5 +151,9 @@ _minted-presentation/
 
 # Downloaded graphs, measurement
 project/experiments/regular_requests/data
-project/experiments/regular_requests/measurement
+project/experiments/regular_requests/measurement/*
+!project/experiments/regular_requests/measurement/final_01/
+!project/experiments/regular_requests/measurement/recheck.csv
+project/experiments/regular_requests/measurement/**/plots/
+project/experiments/regular_requests/measurement/**/*.ipynb
 project/experiments/regular_requests/plots

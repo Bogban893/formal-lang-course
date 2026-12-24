@@ -1,0 +1,28 @@
+{
+  "nodes": 239111,
+  "edges": 360248,
+  "labels": [
+    "comment",
+    "creator",
+    "domain",
+    "hierarchyCode",
+    "imports",
+    "label",
+    "range",
+    "subClassOf",
+    "subPropertyOf",
+    "type"
+  ],
+  "label_frequencies": {
+    "subClassOf": 90962,
+    "type": 72517,
+    "label": 72515,
+    "comment": 72515,
+    "hierarchyCode": 30329,
+    "range": 7136,
+    "subPropertyOf": 7136,
+    "domain": 7136,
+    "creator": 1,
+    "imports": 1
+  }
+}

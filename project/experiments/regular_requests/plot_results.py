@@ -42,7 +42,7 @@ def load_data(name, folder=MEASUREMENT_DIR):
 def summarize(data):
     summary = (
         data.groupby(GROUP_COLUMNS)["seconds"]
-        .agg(["mean", "std", "count"])
+        .agg(["mean", "median", "std", "count"])
         .reset_index()
     )
     summary["cv_percent"] = 100 * summary["std"] / summary["mean"]
@@ -92,7 +92,7 @@ def save_figure(fig, stem):
     plt.close(fig)
 
 
-def plot_data(data, folder=PLOTS_DIR):
+def plot_data(data, folder=PLOTS_DIR, histograms=True):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     summary = summarize(data)
@@ -167,7 +167,8 @@ def plot_data(data, folder=PLOTS_DIR):
         raw_group = data.loc[
             (data["graph"] == graph) & (data["regex"] == regex) & (data["seed"] == seed)
         ]
-        plot_histograms(raw_group, folder, f"{graph}_{number}")
+        if histograms:
+            plot_histograms(raw_group, folder, f"{graph}_{number}")
     return summary
 
 
